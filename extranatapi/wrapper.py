@@ -198,30 +198,65 @@ class Wrapper():
 
             bsdata = BeautifulSoup(url2.read(), 'html.parser')
 
-            # nageurs
-            items = bsdata.find_all('tr')
-            index = 0
-
-            nageur = None
-            for item in items:
-                if index > 2:
-                    tditems = item.find_all('td')
-                    if item.parent.name != "thead":
-                        nageur.addnage(
-                            nage=tditems[1].text.strip(),
-                            classement=tditems[0].text,
-                            temps=tditems[4].text,
-                            points=tditems[6].text)
-                elif index == 2:
-                    nageur = self.__create_nageur_from_tr(item)
-                    results.append(nageur)
-                    self.__progress__(nageur.name)
-
-                index += 1
+            # Find all tables - each swimmer has their own table with a thead containing their info
+            tables = bsdata.find_all('table')
+            
+            for table in tables:
+                thead = table.find('thead')
+                if thead:
+                    # Check if this thead contains swimmer info (has fa-mars or fa-venus icon)
+                    gender_icon = thead.find('i', class_=['fa-mars', 'fa-venus'])
+                    if gender_icon:
+                        # This is a swimmer table
+                        nageur = self.__create_nageur_from_thead(thead)
+                        if nageur and nageur.name and nageur.name != '[]':
+                            self.__progress__(nageur.name)
+                            
+                            # Get performances from tbody rows
+                            tbody_rows = table.find_all('tr')
+                            for row in tbody_rows:
+                                # Skip thead rows
+                                if row.parent.name == 'thead':
+                                    continue
+                                tditems = row.find_all('td')
+                                if len(tditems) >= 7:
+                                    nageur.addnage(
+                                        nage=tditems[1].text.strip(),
+                                        classement=tditems[0].text.strip(),
+                                        temps=tditems[4].text.strip(),
+                                        points=tditems[6].text.strip())
+                            
+                            results.append(nageur)
 
         self.__progress__('')
 
         return results
+
+    def __create_nageur_from_thead(self, thead):
+        """Create a Nageur from a thead element containing swimmer info."""
+        nageur = Nageur()
+        
+        # Find the span with swimmer name and info
+        # Format: "NAME FirstName (year/age ans) <i class="fa fa-mars"></i> COUNTRY"
+        span = thead.find('span')
+        if span:
+            nageur.setnamewithinfo(span.text)
+        
+        # Get gender from icon
+        if thead.find('i', class_='fa-venus'):
+            nageur.__sexe__ = 'F'
+        else:
+            nageur.__sexe__ = 'M'
+        
+        # Try to find IUF in a separate span (usually has class "italic")
+        iuf_span = thead.find('span', class_='italic')
+        if iuf_span:
+            iuf_text = iuf_span.text.strip()
+            # Extract IUF from format like "[1234567]"
+            if iuf_text.startswith('[') and iuf_text.endswith(']'):
+                nageur.__iuf__ = iuf_text[1:-1]
+        
+        return nageur
 
     def __create_nageur_from_tr(self, item):
 
