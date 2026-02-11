@@ -198,36 +198,44 @@ class Wrapper():
 
             bsdata = BeautifulSoup(url2.read(), 'html.parser')
 
-            # Find all tables - each swimmer has their own table with a thead containing their info
-            tables = bsdata.find_all('table')
+            # All swimmers are in <thead> elements within a single table
+            # Each swimmer has a <thead> with their info, followed by <tr> rows for their performances
+            theads = bsdata.find_all('thead')
             
-            for table in tables:
-                thead = table.find('thead')
-                if thead:
-                    # Check if this thead contains swimmer info (has fa-mars or fa-venus icon)
-                    # Note: class is "fa fa-mars" or "fa fa-venus", need to check if class contains the gender
-                    gender_icon = thead.find('i', class_=lambda x: x and ('fa-mars' in x or 'fa-venus' in x))
-                    if gender_icon:
-                        # This is a swimmer table
-                        nageur = self.__create_nageur_from_thead(thead)
-                        if nageur and nageur.name and nageur.name != '[]':
-                            self.__progress__(nageur.name)
-                            
-                            # Get performances from tbody rows
-                            tbody_rows = table.find_all('tr')
-                            for row in tbody_rows:
-                                # Skip thead rows
-                                if row.parent.name == 'thead':
-                                    continue
-                                tditems = row.find_all('td')
+            for thead in theads:
+                # Check if this thead contains swimmer info (has fa-mars or fa-venus icon)
+                # Class is "fa fa-mars" or "fa fa-venus" - cls is a list like ['fa', 'fa-mars']
+                icons = thead.find_all('i')
+                gender_icon = None
+                for icon in icons:
+                    cls = icon.get('class', [])
+                    if 'fa-mars' in cls or 'fa-venus' in cls:
+                        gender_icon = icon
+                        break
+                
+                if gender_icon:
+                    # This thead contains swimmer info
+                    nageur = self.__create_nageur_from_thead(thead)
+                    if nageur and nageur.name and nageur.name != '[]':
+                        self.__progress__(nageur.name)
+                        
+                        # Get performances from sibling <tr> elements after this thead
+                        # Iterate through next siblings until we hit another thead or end
+                        sibling = thead.find_next_sibling()
+                        while sibling:
+                            if sibling.name == 'thead':
+                                break  # Next swimmer
+                            if sibling.name == 'tr':
+                                tditems = sibling.find_all('td')
                                 if len(tditems) >= 7:
                                     nageur.addnage(
                                         nage=tditems[1].text.strip(),
                                         classement=tditems[0].text.strip(),
                                         temps=tditems[4].text.strip(),
                                         points=tditems[6].text.strip())
-                            
-                            results.append(nageur)
+                            sibling = sibling.find_next_sibling()
+                        
+                        results.append(nageur)
 
         self.__progress__('')
 
