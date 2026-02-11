@@ -205,7 +205,8 @@ class Wrapper():
                 thead = table.find('thead')
                 if thead:
                     # Check if this thead contains swimmer info (has fa-mars or fa-venus icon)
-                    gender_icon = thead.find('i', class_=['fa-mars', 'fa-venus'])
+                    # Note: class is "fa fa-mars" or "fa fa-venus", need to check if class contains the gender
+                    gender_icon = thead.find('i', class_=lambda x: x and ('fa-mars' in x or 'fa-venus' in x))
                     if gender_icon:
                         # This is a swimmer table
                         nageur = self.__create_nageur_from_thead(thead)
@@ -242,8 +243,9 @@ class Wrapper():
         if span:
             nageur.setnamewithinfo(span.text)
         
-        # Get gender from icon
-        if thead.find('i', class_='fa-venus'):
+        # Get gender from icon (class is "fa fa-venus" or "fa fa-mars")
+        venus_icon = thead.find('i', class_=lambda x: x and 'fa-venus' in x)
+        if venus_icon:
             nageur.__sexe__ = 'F'
         else:
             nageur.__sexe__ = 'M'
@@ -264,8 +266,9 @@ class Wrapper():
 
         # name
         nageur.setnamewithinfo(item.text)
-        # sexe
-        if item.find('i', {'class': 'fa-venus'}) is None:
+        # sexe (class is "fa fa-venus" or "fa fa-mars")
+        venus_icon = item.find('i', class_=lambda x: x and 'fa-venus' in x)
+        if venus_icon is None:
             nageur.__sexe__ = 'M'
         else:
             nageur.__sexe__ = 'F'
