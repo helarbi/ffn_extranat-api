@@ -36,7 +36,7 @@ async def get_season(
         saison = wrapper.get_saison(club_id, year)
         
         competitions = []
-        for comp in saison._Saison__competitions__:
+        for comp in saison.__competitions__:
             nageurs = []
             for nageur in comp.nageurs:
                 nages = []
