@@ -6,6 +6,7 @@
 """Wrapper."""
 
 import json
+import re
 import urllib
 import urllib.request
 import sys
@@ -69,6 +70,18 @@ class Wrapper():
             sys.stdout.write("\r\x1b[K" + text)
             sys.stdout.flush()
 
+    @staticmethod
+    def __search_request__(url):
+        """Create a request for the FFN AJAX search endpoint."""
+        return urllib.request.Request(
+            url,
+            headers={
+                'User-Agent': 'Mozilla/5.0',
+                'Accept': 'application/json, text/javascript, */*; q=0.01',
+                'Referer': 'https://ffn.extranat.fr/webffn/',
+                'X-Requested-With': 'XMLHttpRequest',
+            })
+
     def search_clubs(self, query):
         """Search clubs by name (minimum 4 characters).
 
@@ -81,12 +94,21 @@ class Wrapper():
         results = ExtranatObjectCollection(Club())
 
         cmd = f'https://ffn.extranat.fr/webffn/_recherche.php?go=resultsClub&idrch={urllib.parse.quote(query)}'
-        with urllib.request.urlopen(cmd) as response:  # nosec
+        with urllib.request.urlopen(self.__search_request__(cmd)) as response:  # nosec
             data = json.loads(response.read().decode('utf-8'))
             for item in data:
                 # item format: {"id": "str|1234", "label": "CLUB NAME (1234)"}
-                club_id = item['id'].replace('str|', '')
-                label = item['label']
+                club_id = item.get('id')
+                label = item.get('label')
+                if (
+                    club_id is None
+                    and isinstance(label, str)
+                    and label.strip().casefold() == "club non trouvé !".casefold()
+                ):
+                    continue
+                if not isinstance(club_id, str) or not isinstance(label, str):
+                    raise RuntimeError("FFN returned an invalid club search result")
+                club_id = club_id.replace('str|', '')
                 # Extract name (remove the ID suffix in parentheses)
                 name = self.__filter_endchar__(label, '(')
                 results.append(Club(idclub=club_id, name=name, departement=None))
@@ -105,7 +127,7 @@ class Wrapper():
         results = ExtranatObjectCollection(Nageur())
 
         cmd = f'https://ffn.extranat.fr/webffn/_recherche.php?go=ind&idrch={urllib.parse.quote(query)}'
-        with urllib.request.urlopen(cmd) as response:  # nosec
+        with urllib.request.urlopen(self.__search_request__(cmd)) as response:  # nosec
             data = json.loads(response.read().decode('utf-8'))
             for item in data:
                 # item format: {"iuf": "123456", "ind": "NAME (year) SEX COUNTRY - CLUB", "sex": "#color", "clb": "CLUB"}
@@ -179,15 +201,25 @@ class Wrapper():
                         self.__progress__(item.text)
                         idcpt = val[val.find("idcpt") + 6:]
                         compet = Competition(idclub, idcpt, item.text)
-                        compet.__date__ = item.parent.parent.find('span').text
-                        compet.nageurs = self.get_nageur_from_competition(idcpt, idclub)
+                        event = item.find_parent("div", class_="border-b")
+                        date_element = (
+                            event.select_one("div.text-blue-600.text-xs.uppercase")
+                            if event else None
+                        )
+                        if date_element:
+                            compet.__date__ = date_element.get_text(" ", strip=True)
+                        compet.nageurs = self.get_nageur_from_competition(
+                            idcpt,
+                            idclub,
+                            competition_date=compet.date if compet.date != "na" else None
+                        )
                         results.append(compet)
 
         self.__progress__('')
 
         return results
 
-    def get_nageur_from_competition(self, idcpt, idclub):
+    def get_nageur_from_competition(self, idcpt, idclub, competition_date=None):
         """Get Nageur from a competition."""
         # https://ffn.extranat.fr/webffn/resultats.php?idact=nat&idcpt={idcpt}&go=res&idclb={idclub}
         cmd = f"https://ffn.extranat.fr/webffn/resultats.php?idact=nat&idcpt={idcpt}&go=res&idclb={idclub}"
@@ -197,6 +229,12 @@ class Wrapper():
         with urllib.request.urlopen(cmd) as url2:  # nosec
 
             bsdata = BeautifulSoup(url2.read(), 'html.parser')
+            pool_match = re.search(
+                r'\bBassin de\s+(25|50)\s+m[eè]tres\b',
+                bsdata.get_text(" ", strip=True),
+                re.IGNORECASE
+            )
+            bassin = pool_match.group(1) if pool_match else None
 
             # All swimmers are in <thead> elements within a single table
             # Each swimmer has a <thead> with their info, followed by <tr> rows for their performances
@@ -232,7 +270,9 @@ class Wrapper():
                                         nage=tditems[1].text.strip(),
                                         classement=tditems[0].text.strip(),
                                         temps=tditems[4].text.strip(),
-                                        points=tditems[6].text.strip())
+                                        points=tditems[6].text.strip(),
+                                        bassin=bassin,
+                                        date=competition_date)
                             sibling = sibling.find_next_sibling()
                         
                         results.append(nageur)
@@ -245,11 +285,10 @@ class Wrapper():
         """Create a Nageur from a thead element containing swimmer info."""
         nageur = Nageur()
         
-        # Find the span with swimmer name and info
-        # Format: "NAME FirstName (year/age ans) <i class="fa fa-mars"></i> COUNTRY"
-        span = thead.find('span')
-        if span:
-            nageur.setnamewithinfo(span.text)
+        # The first span may only contain an empty IUF anchor. Use all header
+        # text so the swimmer's name, birth details, nationality, and IUF stay
+        # together for setnamewithinfo().
+        nageur.setnamewithinfo(thead.get_text(" ", strip=True))
         
         # Get gender from icon (class is "fa fa-venus" or "fa fa-mars")
         venus_icon = thead.find('i', class_=lambda x: x and 'fa-venus' in x)
